@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
@@ -28,6 +29,7 @@ import com.rakha.mataelang.model.TableConfig
 import com.rakha.mataelang.model.Vec2
 import com.rakha.mataelang.physics.BilliardPhysicsEngine
 import com.rakha.mataelang.storage.CalibrationPrefs
+import com.rakha.mataelang.ui.HandleGripView
 import com.rakha.mataelang.ui.TableOverlayView
 import kotlin.math.abs
 
@@ -43,10 +45,10 @@ class FloatingEagleService : Service() {
     private lateinit var fabParams: WindowManager.LayoutParams
     private lateinit var panelParams: WindowManager.LayoutParams
 
-    private val ballHandleViews = mutableListOf<View>()
+    private val ballHandleViews = mutableListOf<HandleGripView>()
     private val ballHandleParams = mutableListOf<WindowManager.LayoutParams>()
 
-    private val editHandleViews = mutableListOf<View>()
+    private val editHandleViews = mutableListOf<HandleGripView>()
     private val editHandleParams = mutableListOf<WindowManager.LayoutParams>()
 
     private lateinit var currentConfig: TableConfig
@@ -55,6 +57,7 @@ class FloatingEagleService : Service() {
     private var isLandscape = true
     private var maxBounces = 2
     private var isPanelOpen = false
+    private var selectedPocketCycle = 0
 
     private var pulseAnimator: ObjectAnimator? = null
 
@@ -130,7 +133,7 @@ class FloatingEagleService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Mata Elang Aktif")
-            .setContentText("Ketuk ikon Elang mengambang untuk mengatur meja & pantulan")
+            .setContentText("Geser lingkaran P (Putih), T (Target), & 1-6 (Lubang)")
             .setSmallIcon(R.drawable.ic_eagle_mascot)
             .setOngoing(true)
             .build()
@@ -155,6 +158,13 @@ class FloatingEagleService : Service() {
         }
     }
 
+    private fun applyFullScreenCutout(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
     private fun getScreenDimensions(): Pair<Int, Int> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = windowManager.currentWindowMetrics.bounds
@@ -175,19 +185,29 @@ class FloatingEagleService : Service() {
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            applyFullScreenCutout(this)
         }
         windowManager.addView(tableView, tableParams)
     }
 
     private fun setupDraggableHandles() {
-        val touchSize = dpToPx(44)
+        val touchSize = dpToPx(64)
 
-        for (i in 0 until 3) {
-            val handle = View(this)
+        // 3 Handle Bola & Bidikan dengan lingkaran grip terlihat jelas (anti tembus MIUI)
+        val ballConfigs = listOf(
+            Triple(Color.WHITE, Color.argb(65, 255, 255, 255), "P"),
+            Triple(Color.parseColor("#FF5252"), Color.argb(70, 255, 82, 82), "T"),
+            Triple(Color.parseColor("#00E676"), Color.argb(75, 0, 230, 118), "◎")
+        )
+
+        for (i in ballConfigs.indices) {
+            val (ring, fill, label) = ballConfigs[i]
+            val handle = HandleGripView(this, ring, fill, label)
             val params = createHandleParams(touchSize)
             attachBallDragListener(handle, params, i)
             ballHandleViews.add(handle)
@@ -195,8 +215,16 @@ class FloatingEagleService : Service() {
             windowManager.addView(handle, params)
         }
 
-        for (i in 0 until 8) {
-            val handle = View(this)
+        // 10 Handle Kalibrasi Meja:
+        // 0..3 = 4 Sudut Meja (TL, TR, BL, BR)
+        // 4..9 = 6 Lubang Meja (1..6)
+        for (i in 0 until 10) {
+            val isCorner = i < 4
+            val ring = if (isCorner) Color.parseColor("#FF6F00") else Color.parseColor("#FFB300")
+            val fill = if (isCorner) Color.argb(75, 255, 111, 0) else Color.argb(70, 255, 179, 0)
+            val label = if (isCorner) "⌜⌝" else "${i - 3}"
+
+            val handle = HandleGripView(this, ring, fill, label)
             val params = createHandleParams(touchSize)
             attachTableEditDragListener(handle, params, i)
             editHandleViews.add(handle)
@@ -211,10 +239,12 @@ class FloatingEagleService : Service() {
             sizePx,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            applyFullScreenCutout(this)
         }
     }
 
@@ -227,7 +257,7 @@ class FloatingEagleService : Service() {
         val half = params.width / 2f
 
         view.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
                     initialY = params.y
@@ -236,8 +266,9 @@ class FloatingEagleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val nx = initialX + (event.rawX - touchX).toInt()
-                    val ny = initialY + (event.rawY - touchY).toInt()
+                    val (sw, sh) = getScreenDimensions()
+                    val nx = (initialX + (event.rawX - touchX).toInt()).coerceIn(-half.toInt(), sw - half.toInt())
+                    val ny = (initialY + (event.rawY - touchY).toInt()).coerceIn(-half.toInt(), sh - half.toInt())
                     params.x = nx
                     params.y = ny
                     windowManager.updateViewLayout(view, params)
@@ -256,7 +287,7 @@ class FloatingEagleService : Service() {
                     recalculateAndRender()
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     prefs.saveConfig(currentConfig)
                     true
                 }
@@ -275,7 +306,7 @@ class FloatingEagleService : Service() {
 
         view.setOnTouchListener { _, event ->
             if (isTableLocked) return@setOnTouchListener false
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
                     initialY = params.y
@@ -284,8 +315,9 @@ class FloatingEagleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val nx = initialX + (event.rawX - touchX).toInt()
-                    val ny = initialY + (event.rawY - touchY).toInt()
+                    val (sw, sh) = getScreenDimensions()
+                    val nx = (initialX + (event.rawX - touchX).toInt()).coerceIn(-half.toInt(), sw - half.toInt())
+                    val ny = (initialY + (event.rawY - touchY).toInt()).coerceIn(-half.toInt(), sh - half.toInt())
                     params.x = nx
                     params.y = ny
                     windowManager.updateViewLayout(view, params)
@@ -293,20 +325,32 @@ class FloatingEagleService : Service() {
                     val center = Vec2(nx + half, ny + half)
                     val rect = currentConfig.tableRect
                     when (editIndex) {
-                        0 -> {
-                            rect.left = center.x.coerceAtMost(rect.right - 140f)
-                            rect.top = center.y.coerceAtMost(rect.bottom - 140f)
+                        0 -> { // Top-Left
+                            rect.left = center.x.coerceAtMost(rect.right - 150f)
+                            rect.top = center.y.coerceAtMost(rect.bottom - 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        1 -> {
-                            rect.right = center.x.coerceAtLeast(rect.left + 140f)
-                            rect.bottom = center.y.coerceAtLeast(rect.top + 140f)
+                        1 -> { // Top-Right
+                            rect.right = center.x.coerceAtLeast(rect.left + 150f)
+                            rect.top = center.y.coerceAtMost(rect.bottom - 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        in 2..7 -> {
-                            val pIdx = editIndex - 2
+                        2 -> { // Bottom-Left
+                            rect.left = center.x.coerceAtMost(rect.right - 150f)
+                            rect.bottom = center.y.coerceAtLeast(rect.top + 150f)
+                            autoAlignPocketsToRect()
+                            syncEditHandlePositions()
+                        }
+                        3 -> { // Bottom-Right
+                            rect.right = center.x.coerceAtLeast(rect.left + 150f)
+                            rect.bottom = center.y.coerceAtLeast(rect.top + 150f)
+                            autoAlignPocketsToRect()
+                            syncEditHandlePositions()
+                        }
+                        in 4..9 -> { // 6 Lubang Individual
+                            val pIdx = editIndex - 4
                             if (pIdx < currentConfig.pockets.size) {
                                 currentConfig.pockets[pIdx].pos = center
                             }
@@ -315,7 +359,7 @@ class FloatingEagleService : Service() {
                     recalculateAndRender()
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     prefs.saveConfig(currentConfig)
                     true
                 }
@@ -363,12 +407,14 @@ class FloatingEagleService : Service() {
             fabSize,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dpToPx(16)
             y = dpToPx(96)
+            applyFullScreenCutout(this)
         }
 
         pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
@@ -387,7 +433,7 @@ class FloatingEagleService : Service() {
         var downY = 0f
 
         eagleFabView.setOnTouchListener { _, event ->
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = fabParams.x
                     initY = fabParams.y
@@ -427,12 +473,14 @@ class FloatingEagleService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayWindowType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = fabParams.x + dpToPx(60)
             y = fabParams.y
+            applyFullScreenCutout(this)
         }
         windowManager.addView(panelView, panelParams)
 
@@ -450,6 +498,7 @@ class FloatingEagleService : Service() {
         val btnMin = panelView.findViewById<Button>(R.id.btnMinimizePanel)
 
         btnOrientation.text = if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
+        btnSnap.text = "Bidik Lubang (1-6)"
 
         btnMin.setOnClickListener { toggleControlPanel(forceClose = true) }
 
@@ -491,7 +540,10 @@ class FloatingEagleService : Service() {
         }
 
         btnSnap.setOnClickListener {
-            currentConfig.aimHandle = BilliardPhysicsEngine.snapAimToBestPocket(currentConfig)
+            val pocketNum = (selectedPocketCycle % 6) + 1
+            btnSnap.text = "Bidik Lubang #$pocketNum"
+            currentConfig.aimHandle = BilliardPhysicsEngine.aimAtPocket(currentConfig, selectedPocketCycle)
+            selectedPocketCycle = (selectedPocketCycle + 1) % 6
             prefs.saveConfig(currentConfig)
             recalculateAndRender()
         }
@@ -560,8 +612,16 @@ class FloatingEagleService : Service() {
         val rect = currentConfig.tableRect
         val points = mutableListOf(
             Vec2(rect.left, rect.top),
-            Vec2(rect.right, rect.bottom)
+            Vec2(rect.right, rect.bottom),
+            Vec2(rect.left, rect.bottom),
+            Vec2(rect.right, rect.top)
         )
+        // Urutan exact sesuai index 0..3: TL, TR, BL, BR
+        points[0] = Vec2(rect.left, rect.top)
+        points[1] = Vec2(rect.right, rect.top)
+        points[2] = Vec2(rect.left, rect.bottom)
+        points[3] = Vec2(rect.right, rect.bottom)
+
         currentConfig.pockets.forEach { points.add(it.pos) }
 
         points.forEachIndexed { idx, vec ->

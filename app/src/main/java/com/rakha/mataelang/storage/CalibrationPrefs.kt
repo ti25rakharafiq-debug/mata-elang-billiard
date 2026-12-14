@@ -8,7 +8,7 @@ import com.rakha.mataelang.model.Vec2
 
 class CalibrationPrefs(context: Context) {
 
-    private val prefs = context.getSharedPreferences("mata_elang_calibration_v2", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("mata_elang_calibration_v3", Context.MODE_PRIVATE)
 
     fun saveConfig(config: TableConfig) {
         val prefix = if (config.isLandscape) "land_" else "port_"
@@ -116,9 +116,10 @@ class CalibrationPrefs(context: Context) {
 
         val cx = rect.centerX()
         val cy = rect.centerY()
-        val cue = Vec2(cx - rect.width() * 0.20f, cy)
-        val target = Vec2(cx + rect.width() * 0.14f, cy - rect.height() * 0.08f)
-        val aim = Vec2(target.x - 16f, target.y + 8f)
+        val cue = Vec2(cx - rect.width() * 0.22f, cy + rect.height() * 0.12f)
+        val target = Vec2(cx + rect.width() * 0.08f, cy - rect.height() * 0.06f)
+        // Posisi handle bidik diletakkan jelas terpisah di depan arah tembakan
+        val aim = Vec2(cx + rect.width() * 0.26f, cy - rect.height() * 0.18f)
 
         return TableConfig(
             isLandscape = isLandscape,

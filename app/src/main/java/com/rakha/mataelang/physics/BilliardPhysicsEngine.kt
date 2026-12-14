@@ -24,7 +24,6 @@ object BilliardPhysicsEngine {
         val rawDir = config.aimHandle - config.cueBall
         val aimDir = if (rawDir.length() > 2f) rawDir.normalized() else Vec2(1f, 0f)
 
-        // Cek tumbukan bola putih dengan bola sasaran pada segmen pertama
         val hitT = intersectRayCircle(
             origin = config.cueBall,
             dir = aimDir,
@@ -38,10 +37,7 @@ object BilliardPhysicsEngine {
             val ghostCenter = config.cueBall + aimDir * hitT
             val cueFirstSeg = TrajectorySegment(config.cueBall, ghostCenter)
 
-            // Arah dorongan bola sasaran (garis pusat Ghost Ball -> Target Ball)
             val targetDir = (config.targetBall - ghostCenter).normalized()
-
-            // Arah pantulan tangensial bola putih (90 derajat dari garis benturan)
             val tangent = aimDir - targetDir * (aimDir.dot(targetDir))
             val cueDeflectEnd = if (tangent.length() > 0.05f) {
                 ghostCenter + tangent.normalized() * 145f
@@ -67,7 +63,6 @@ object BilliardPhysicsEngine {
             )
         }
 
-        // Jika tidak mengenai bola sasaran, lacak jalur pantulan bola putih (bank / kick)
         val cueTrace = traceBallPath(
             startPos = config.cueBall,
             startDir = aimDir,
@@ -88,10 +83,6 @@ object BilliardPhysicsEngine {
         )
     }
 
-    /**
-     * Menghitung titik masuk aman (throat center) agar bola tidak menyenggol bibir cushion
-     * saat menembak dari sudut sempit.
-     */
     fun getEffectivePocketTarget(pocket: PocketNode, tableRect: RectF, ballRadius: Float): Vec2 {
         val cx = tableRect.centerX()
         val cy = tableRect.centerY()
@@ -99,13 +90,11 @@ object BilliardPhysicsEngine {
         val inwardY = if (pocket.pos.y < cy) 1f else if (pocket.pos.y > cy) -1f else 0f
 
         return if (pocket.isMiddle) {
-            // Lubang tengah: geser sedikit ke dalam mulut cushion (throat)
             Vec2(
                 pocket.pos.x + inwardX * (ballRadius * 0.45f),
                 pocket.pos.y + inwardY * (ballRadius * 0.45f)
             )
         } else {
-            // Lubang sudut: geser diagonal ke dalam 45 derajat agar bebas dari kedua jaw cushion
             Vec2(
                 pocket.pos.x + inwardX * (ballRadius * 0.58f),
                 pocket.pos.y + inwardY * (ballRadius * 0.58f)
@@ -113,34 +102,17 @@ object BilliardPhysicsEngine {
         }
     }
 
-    /**
-     * Menyelaraskan otomatis titik bidik ke lubang paling sejajar dengan perhitungan Ghost Ball & Jaw Clearance
-     */
-    fun snapAimToBestPocket(config: TableConfig): Vec2 {
+    fun aimAtPocket(config: TableConfig, pocketIndex: Int): Vec2 {
+        if (config.pockets.isEmpty()) return config.aimHandle
+        val safeIdx = pocketIndex.mod(config.pockets.size)
+        val pocket = config.pockets[safeIdx]
         val r = config.ballRadius
-        val rawDir = config.aimHandle - config.cueBall
-        val currentDir = if (rawDir.length() > 2f) rawDir.normalized() else Vec2(1f, 0f)
 
-        var bestAim = config.aimHandle
-        var bestScore = -2f
-
-        for (pocket in config.pockets) {
-            val safeMouth = getEffectivePocketTarget(pocket, config.tableRect, r)
-            val targetToPocket = (safeMouth - config.targetBall).normalized()
-            val idealGhost = config.targetBall - targetToPocket * (r * 2f)
-            val cueToGhost = (idealGhost - config.cueBall).normalized()
-
-            // Pastikan sudut potong memungkinkan secara fisika (< 82 derajat)
-            val cutCos = cueToGhost.dot(targetToPocket)
-            if (cutCos > 0.14f) {
-                val alignScore = currentDir.dot(cueToGhost)
-                if (alignScore > bestScore) {
-                    bestScore = alignScore
-                    bestAim = config.cueBall + cueToGhost * 140f
-                }
-            }
-        }
-        return bestAim
+        val safeMouth = getEffectivePocketTarget(pocket, config.tableRect, r)
+        val targetToPocket = (safeMouth - config.targetBall).normalized()
+        val idealGhost = config.targetBall - targetToPocket * (r * 2f)
+        val cueToGhost = (idealGhost - config.cueBall).normalized()
+        return config.cueBall + cueToGhost * 170f
     }
 
     private fun traceBallPath(
@@ -200,7 +172,6 @@ object BilliardPhysicsEngine {
 
             if (tWall == Float.MAX_VALUE) break
 
-            // Cek apakah segmen ini masuk ke salah satu dari 6 lubang (dengan fisika throat & jaw)
             var closestPocketT = Float.MAX_VALUE
             var matchedPocket: PocketNode? = null
             var matchedStatus = PocketHitStatus.NONE
@@ -251,22 +222,13 @@ object BilliardPhysicsEngine {
         return RayTraceResult(segments, PocketHitStatus.NONE, -1, null)
     }
 
-    /**
-     * Memastikan sudut masuk tidak terlalu menyusuri dinding rail yang menyebabkan jaw bounce
-     */
     private fun checkJawAngleClearance(pocket: PocketNode, dir: Vec2, tableRect: RectF): Boolean {
         val cx = tableRect.centerX()
         val cy = tableRect.centerY()
         val isHorizontalTable = tableRect.width() >= tableRect.height()
 
         return if (pocket.isMiddle) {
-            if (isHorizontalTable) {
-                // Lubang tengah atas/bawah: butuh komponen vertikal yang cukup agar tidak nabrak jaw kiri/kanan
-                abs(dir.y) >= 0.34f
-            } else {
-                // Lubang tengah kiri/kanan (Portrait): butuh komponen horizontal yang cukup
-                abs(dir.x) >= 0.34f
-            }
+            if (isHorizontalTable) abs(dir.y) >= 0.34f else abs(dir.x) >= 0.34f
         } else {
             val inwardX = if (pocket.pos.x < cx) 1f else -1f
             val inwardY = if (pocket.pos.y < cy) 1f else -1f
