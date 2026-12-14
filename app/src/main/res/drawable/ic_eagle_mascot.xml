@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer Shield Ring -->
+    <path
+        android:fillColor="#161B26"
+        android:strokeColor="#FFB300"
+        android:strokeWidth="3"
+        android:pathData="M54,8 L92,24 L92,56 C92,78 75,93 54,100 C33,93 16,78 16,56 L16,24 Z" />
+
+    <!-- Spread Eagle Wings -->
+    <path
+        android:fillColor="#262E3D"
+        android:pathData="M18,36 L40,42 L34,54 L20,48 Z M90,36 L68,42 L74,54 L88,48 Z" />
+    <path
+        android:fillColor="#364156"
+        android:pathData="M21,50 L37,54 L33,64 L23,59 Z M87,50 L71,54 L75,64 L85,59 Z" />
+
+    <!-- Fierce Eagle Head & Feathers -->
+    <path
+        android:fillColor="#F4F6FA"
+        android:pathData="M54,18 L68,26 L73,42 L67,62 L54,74 L41,62 L35,42 L40,26 Z" />
+
+    <!-- Crown Feather Spikes -->
+    <path
+        android:fillColor="#D8DFEC"
+        android:pathData="M54,15 L59,23 L54,21 L49,23 Z M43,20 L48,26 L42,27 Z M65,20 L60,26 L66,27 Z" />
+
+    <!-- Angry Predatory Brow Ridges -->
+    <path
+        android:fillColor="#161B26"
+        android:pathData="M37,37 L52,44 L51,48 L36,41 Z M71,37 L56,44 L57,48 L72,41 Z" />
+
+    <!-- Glowing Golden Eagle Eyes -->
+    <path
+        android:fillColor="#FFB300"
+        android:pathData="M40,41 L49,45 L44,47 Z M68,41 L59,45 L64,47 Z" />
+
+    <!-- Sharp Hooked Golden Beak -->
+    <path
+        android:fillColor="#FFB300"
+        android:pathData="M47,49 L61,49 L64,63 L54,79 L44,63 Z" />
+    <path
+        android:fillColor="#FF6F00"
+        android:pathData="M54,49 L61,49 L64,63 L54,79 Z" />
+    <path
+        android:fillColor="#161B26"
+        android:pathData="M46,60 L54,64 L62,60 L54,67 Z" />
+</vector>
