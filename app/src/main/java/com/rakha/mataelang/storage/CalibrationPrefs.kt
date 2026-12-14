@@ -8,7 +8,7 @@ import com.rakha.mataelang.model.Vec2
 
 class CalibrationPrefs(context: Context) {
 
-    private val prefs = context.getSharedPreferences("mata_elang_calibration_v1", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("mata_elang_calibration_v2", Context.MODE_PRIVATE)
 
     fun saveConfig(config: TableConfig) {
         val prefix = if (config.isLandscape) "land_" else "port_"
@@ -76,15 +76,17 @@ class CalibrationPrefs(context: Context) {
     }
 
     fun createDefaultConfig(isLandscape: Boolean, screenW: Int, screenH: Int): TableConfig {
-        val w = screenW.toFloat().coerceAtLeast(720f)
-        val h = screenH.toFloat().coerceAtLeast(1280f)
+        val longSide = maxOf(screenW, screenH).toFloat().coerceAtLeast(1280f)
+        val shortSide = minOf(screenW, screenH).toFloat().coerceAtLeast(720f)
+        val w = if (isLandscape) longSide else shortSide
+        val h = if (isLandscape) shortSide else longSide
 
         val rect: RectF
         val pockets = mutableListOf<PocketNode>()
 
         if (isLandscape) {
-            val tableW = w * 0.78f
-            val tableH = (tableW * 0.50f).coerceAtMost(h * 0.76f)
+            val tableW = w * 0.76f
+            val tableH = (tableW * 0.50f).coerceAtMost(h * 0.74f)
             val left = (w - tableW) / 2f
             val top = (h - tableH) / 2f
             rect = RectF(left, top, left + tableW, top + tableH)
@@ -97,14 +99,13 @@ class CalibrationPrefs(context: Context) {
             pockets.add(PocketNode(4, Vec2(midX, rect.bottom + 4f), isMiddle = true))
             pockets.add(PocketNode(5, Vec2(rect.right, rect.bottom), isMiddle = false))
         } else {
-            val tableH = h * 0.72f
+            val tableH = h * 0.70f
             val tableW = (tableH * 0.50f).coerceAtMost(w * 0.84f)
             val left = (w - tableW) / 2f
             val top = (h - tableH) / 2f
             rect = RectF(left, top, left + tableW, top + tableH)
             val midY = (rect.top + rect.bottom) / 2f
 
-            // 2 di atas, 2 di tengah, 2 di bawah
             pockets.add(PocketNode(0, Vec2(rect.left, rect.top), isMiddle = false))
             pockets.add(PocketNode(1, Vec2(rect.right, rect.top), isMiddle = false))
             pockets.add(PocketNode(2, Vec2(rect.left - 4f, midY), isMiddle = true))

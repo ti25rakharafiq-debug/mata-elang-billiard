@@ -9,18 +9,20 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.os.Build
 import android.os.IBinder
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.ImageView
 import androidx.core.app.NotificationCompat
-import com.google.android.material.button.MaterialButton
 import com.rakha.mataelang.R
 import com.rakha.mataelang.model.TableConfig
 import com.rakha.mataelang.model.Vec2
@@ -74,6 +76,7 @@ class FloatingEagleService : Service() {
         startForegroundNotification()
 
         val (sw, sh) = getScreenDimensions()
+        isLandscape = sw >= sh
         currentConfig = prefs.loadConfig(isLandscape, sw, sh)
 
         setupCanvasWindow()
@@ -85,8 +88,35 @@ class FloatingEagleService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        isOverlayVisible = true
+        if (::tableView.isInitialized) {
+            recalculateAndRender()
         }
         return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nowLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val (sw, sh) = getScreenDimensions()
+
+        fabParams.x = fabParams.x.coerceIn(0, (sw - fabParams.width).coerceAtLeast(0))
+        fabParams.y = fabParams.y.coerceIn(0, (sh - fabParams.height).coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(eagleFabView, fabParams) }
+
+        if (isPanelOpen) {
+            toggleControlPanel(forceClose = true)
+        }
+
+        if (isLandscape != nowLandscape) {
+            isLandscape = nowLandscape
+            panelView.findViewById<Button>(R.id.btnToggleOrientation)?.text =
+                if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
+            currentConfig = prefs.loadConfig(isLandscape, sw, sh)
+        }
+        recalculateAndRender()
     }
 
     private fun startForegroundNotification() {
@@ -137,10 +167,6 @@ class FloatingEagleService : Service() {
         }
     }
 
-    /**
-     * Layer 1: Fullscreen Canvas tembus sentuhan (FLAG_NOT_TOUCHABLE)
-     * sehingga sentuhan bermain game di bawahnya sama sekali tidak terganggu.
-     */
     private fun setupCanvasWindow() {
         tableView = TableOverlayView(this)
         tableParams = WindowManager.LayoutParams(
@@ -157,15 +183,9 @@ class FloatingEagleService : Service() {
         windowManager.addView(tableView, tableParams)
     }
 
-    /**
-     * Layer 2: Handle lingkaran kecil yang hanya menangkap sentuhan TEPAT pada:
-     * - Bola Putih (index 0), Bola Sasaran (index 1), Titik Bidik (index 2) -> selalu aktif saat meja tampil
-     * - Sudut Meja & 6 Lubang (index 0..7) -> hanya aktif saat mode EDIT MEJA (unlocked)
-     */
     private fun setupDraggableHandles() {
         val touchSize = dpToPx(44)
 
-        // 3 Handle Bola & Bidikan (aktif bahkan setelah meja dikunci)
         for (i in 0 until 3) {
             val handle = View(this)
             val params = createHandleParams(touchSize)
@@ -175,7 +195,6 @@ class FloatingEagleService : Service() {
             windowManager.addView(handle, params)
         }
 
-        // 8 Handle Kalibrasi (0 = Sudut Kiri-Atas, 1 = Sudut Kanan-Bawah, 2..7 = 6 Lubang)
         for (i in 0 until 8) {
             val handle = View(this)
             val params = createHandleParams(touchSize)
@@ -329,9 +348,6 @@ class FloatingEagleService : Service() {
         }
     }
 
-    /**
-     * Layer 3: Floating Assistive Touch Ikon Elang + Panel Kontrol HUD
-     */
     @SuppressLint("ClickableViewAccessibility", "InflateParams")
     private fun setupEagleFabAndPanel() {
         val fabSize = dpToPx(54)
@@ -352,10 +368,9 @@ class FloatingEagleService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dpToPx(16)
-            y = dpToPx(120)
+            y = dpToPx(96)
         }
 
-        // Animasi pulse halus pada ikon elang
         pulseAnimator = ObjectAnimator.ofPropertyValuesHolder(
             eagleFabView,
             PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.07f, 1f),
@@ -385,8 +400,8 @@ class FloatingEagleService : Service() {
                     fabParams.y = initY + (event.rawY - downY).toInt()
                     windowManager.updateViewLayout(eagleFabView, fabParams)
                     if (isPanelOpen) {
-                        panelParams.x = fabParams.x + dpToPx(60)
-                        panelParams.y = fabParams.y
+                        panelParams.x = (fabParams.x + dpToPx(60)).coerceAtMost(getScreenDimensions().first - dpToPx(248))
+                        panelParams.y = fabParams.y.coerceAtMost(getScreenDimensions().second - dpToPx(320))
                         windowManager.updateViewLayout(panelView, panelParams)
                     }
                     true
@@ -404,7 +419,8 @@ class FloatingEagleService : Service() {
 
         windowManager.addView(eagleFabView, fabParams)
 
-        panelView = LayoutInflater.from(this).inflate(R.layout.layout_floating_panel, null)
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_MataElang)
+        panelView = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_panel, null)
         panelView.visibility = View.GONE
         panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -424,14 +440,16 @@ class FloatingEagleService : Service() {
     }
 
     private fun bindPanelButtons() {
-        val btnVisibility = panelView.findViewById<MaterialButton>(R.id.btnToggleVisibility)
-        val btnLock = panelView.findViewById<MaterialButton>(R.id.btnToggleLock)
-        val btnOrientation = panelView.findViewById<MaterialButton>(R.id.btnToggleOrientation)
-        val btnBounce = panelView.findViewById<MaterialButton>(R.id.btnCycleBounce)
-        val btnSnap = panelView.findViewById<MaterialButton>(R.id.btnAutoSnapPocket)
-        val btnReset = panelView.findViewById<MaterialButton>(R.id.btnResetPositions)
-        val btnClose = panelView.findViewById<MaterialButton>(R.id.btnCloseService)
-        val btnMin = panelView.findViewById<MaterialButton>(R.id.btnMinimizePanel)
+        val btnVisibility = panelView.findViewById<Button>(R.id.btnToggleVisibility)
+        val btnLock = panelView.findViewById<Button>(R.id.btnToggleLock)
+        val btnOrientation = panelView.findViewById<Button>(R.id.btnToggleOrientation)
+        val btnBounce = panelView.findViewById<Button>(R.id.btnCycleBounce)
+        val btnSnap = panelView.findViewById<Button>(R.id.btnAutoSnapPocket)
+        val btnReset = panelView.findViewById<Button>(R.id.btnResetPositions)
+        val btnClose = panelView.findViewById<Button>(R.id.btnCloseService)
+        val btnMin = panelView.findViewById<Button>(R.id.btnMinimizePanel)
+
+        btnOrientation.text = if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
 
         btnMin.setOnClickListener { toggleControlPanel(forceClose = true) }
 
@@ -492,8 +510,9 @@ class FloatingEagleService : Service() {
     private fun toggleControlPanel(forceClose: Boolean = false) {
         isPanelOpen = if (forceClose) false else !isPanelOpen
         if (isPanelOpen) {
-            panelParams.x = (fabParams.x + dpToPx(60)).coerceAtMost(getScreenDimensions().first - dpToPx(245))
-            panelParams.y = fabParams.y.coerceAtMost(getScreenDimensions().second - dpToPx(340))
+            val (sw, sh) = getScreenDimensions()
+            panelParams.x = (fabParams.x + dpToPx(60)).coerceIn(8, (sw - dpToPx(248)).coerceAtLeast(8))
+            panelParams.y = fabParams.y.coerceIn(8, (sh - dpToPx(320)).coerceAtLeast(8))
             windowManager.updateViewLayout(panelView, panelParams)
             panelView.visibility = View.VISIBLE
         } else {
