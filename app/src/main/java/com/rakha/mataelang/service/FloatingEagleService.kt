@@ -3,6 +3,7 @@ package com.rakha.mataelang.service
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -23,14 +24,19 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.rakha.mataelang.R
+import com.rakha.mataelang.model.BallGroup
+import com.rakha.mataelang.model.ShotSolution
 import com.rakha.mataelang.model.TableConfig
 import com.rakha.mataelang.model.Vec2
+import com.rakha.mataelang.model.VisionFrameResult
 import com.rakha.mataelang.physics.BilliardPhysicsEngine
 import com.rakha.mataelang.storage.CalibrationPrefs
 import com.rakha.mataelang.ui.HandleGripView
 import com.rakha.mataelang.ui.TableOverlayView
+import com.rakha.mataelang.vision.ScreenVisionDetector
 import kotlin.math.abs
 
 class FloatingEagleService : Service() {
@@ -40,24 +46,32 @@ class FloatingEagleService : Service() {
     private lateinit var tableView: TableOverlayView
     private lateinit var eagleFabView: ImageView
     private lateinit var panelView: View
+    private lateinit var visionDetector: ScreenVisionDetector
 
     private lateinit var tableParams: WindowManager.LayoutParams
     private lateinit var fabParams: WindowManager.LayoutParams
     private lateinit var panelParams: WindowManager.LayoutParams
 
+    // Hanya 2 handle manual (P = Bola Putih, T = Bola Sasaran) untuk Mode Cadangan 1-Tap Manual
     private val ballHandleViews = mutableListOf<HandleGripView>()
     private val ballHandleParams = mutableListOf<WindowManager.LayoutParams>()
 
+    // 10 Handle Edit Meja (4 Sudut + 6 Lubang)
     private val editHandleViews = mutableListOf<HandleGripView>()
     private val editHandleParams = mutableListOf<WindowManager.LayoutParams>()
 
     private lateinit var currentConfig: TableConfig
+    private var rankedSolutions: List<ShotSolution> = emptyList()
+    private var selectedCandidateIndex = 0
+
     private var isOverlayVisible = true
     private var isTableLocked = false
     private var isLandscape = true
-    private var maxBounces = 2
+    private var isAutoVisionMode = false
+    private var hasProjectionPermission = false
+    private var maxBounces = 1
     private var isPanelOpen = false
-    private var selectedPocketCycle = 0
+    private var selectedGroup = BallGroup.ALL
 
     private var pulseAnimator: ObjectAnimator? = null
 
@@ -65,6 +79,9 @@ class FloatingEagleService : Service() {
         const val CHANNEL_ID = "mata_elang_overlay_channel"
         const val NOTIFICATION_ID = 1505
         const val ACTION_STOP = "com.rakha.mataelang.ACTION_STOP"
+        const val ACTION_START_WITH_PROJECTION = "com.rakha.mataelang.ACTION_START_WITH_PROJECTION"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
         var isRunning = false
     }
 
@@ -76,11 +93,26 @@ class FloatingEagleService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         prefs = CalibrationPrefs(this)
 
-        startForegroundNotification()
+        // Mulai foreground awal dengan specialUse agar aman sebelum token MediaProjection diterima
+        startForegroundWithType(includeMediaProjection = false)
 
         val (sw, sh) = getScreenDimensions()
         isLandscape = sw >= sh
         currentConfig = prefs.loadConfig(isLandscape, sw, sh)
+        currentConfig.selectedGroup = selectedGroup
+
+        visionDetector = ScreenVisionDetector(
+            context = this,
+            onFrameAnalyzed = { frame -> handleVisionFrame(frame) },
+            onProjectionStopped = {
+                tableView.post {
+                    hasProjectionPermission = false
+                    isAutoVisionMode = false
+                    updateModeButtonUi()
+                    recalculateAndRender()
+                }
+            }
+        )
 
         setupCanvasWindow()
         setupDraggableHandles()
@@ -93,10 +125,40 @@ class FloatingEagleService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        isOverlayVisible = true
-        if (::tableView.isInitialized) {
-            recalculateAndRender()
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        @Suppress("DEPRECATION")
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
+
+        if (resultCode == Activity.RESULT_OK && resultData != null) {
+            startForegroundWithType(includeMediaProjection = true)
+            val (sw, sh) = getScreenDimensions()
+            val dpi = resources.displayMetrics.densityDpi
+            val started = visionDetector.start(
+                resultCode = resultCode,
+                resultData = resultData,
+                width = sw,
+                height = sh,
+                dpi = dpi,
+                configProvider = { currentConfig }
+            )
+            hasProjectionPermission = started
+            isAutoVisionMode = started
+            if (started) {
+                isTableLocked = true
+            }
+        } else if (!hasProjectionPermission) {
+            isAutoVisionMode = false
+        }
+
+        isOverlayVisible = true
+        updateModeButtonUi()
+        updateLockButtonUi()
+        recalculateAndRender()
         return START_STICKY
     }
 
@@ -115,14 +177,18 @@ class FloatingEagleService : Service() {
 
         if (isLandscape != nowLandscape) {
             isLandscape = nowLandscape
-            panelView.findViewById<Button>(R.id.btnToggleOrientation)?.text =
-                if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
             currentConfig = prefs.loadConfig(isLandscape, sw, sh)
+            currentConfig.selectedGroup = selectedGroup
         }
+
+        if (visionDetector.isRunning) {
+            visionDetector.updateScreenMetrics(sw, sh, resources.displayMetrics.densityDpi)
+        }
+
         recalculateAndRender()
     }
 
-    private fun startForegroundNotification() {
+    private fun startForegroundWithType(includeMediaProjection: Boolean) {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -131,21 +197,59 @@ class FloatingEagleService : Service() {
         )
         manager.createNotificationChannel(channel)
 
+        val contentText = if (includeMediaProjection) {
+            "Auto-Vision 8 Ball Pool aktif & mengunci jalur lubang"
+        } else {
+            "Mode 1-Tap Manual aktif — geser P & T ke bola"
+        }
+
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Mata Elang Aktif")
-            .setContentText("Geser lingkaran P (Putih), T (Target), & 1-6 (Lubang)")
+            .setContentTitle("Mata Elang 8BP Aktif")
+            .setContentText(contentText)
             .setSmallIcon(R.drawable.ic_eagle_mascot)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
+            val fgsType = if (includeMediaProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            }
+            startForeground(NOTIFICATION_ID, notification, fgsType)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && includeMediaProjection) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun handleVisionFrame(frame: VisionFrameResult) {
+        if (!isAutoVisionMode) return
+
+        tableView.post {
+            if (!isAutoVisionMode) return@post
+
+            // Jika meja tidak sedang di-edit manual, sinkronkan batas meja & lubang jika terdeteksi jelas
+            if (isTableLocked && frame.detectedTableRect != null && frame.detectedPockets.size == 6) {
+                currentConfig.tableRect.set(frame.detectedTableRect)
+                for (i in 0 until 6) {
+                    currentConfig.pockets[i].pos = frame.detectedPockets[i].pos
+                }
+            }
+
+            if (frame.estimatedBallRadius > 8f) {
+                currentConfig.ballRadius = frame.estimatedBallRadius
+            }
+
+            currentConfig.allBalls = frame.balls
+            currentConfig.selectedGroup = selectedGroup
+
+            if (frame.cueBall != null) {
+                currentConfig.cueBall = frame.cueBall
+            }
+
+            recalculateAndRender()
         }
     }
 
@@ -196,13 +300,12 @@ class FloatingEagleService : Service() {
     }
 
     private fun setupDraggableHandles() {
-        val touchSize = dpToPx(64)
+        val touchSize = dpToPx(62)
 
-        // 3 Handle Bola & Bidikan dengan lingkaran grip terlihat jelas (anti tembus MIUI)
+        // Hanya 2 Handle untuk Mode Cadangan 1-Tap Manual (P = Bola Putih, T = Bola Sasaran)
         val ballConfigs = listOf(
             Triple(Color.WHITE, Color.argb(65, 255, 255, 255), "P"),
-            Triple(Color.parseColor("#FF5252"), Color.argb(70, 255, 82, 82), "T"),
-            Triple(Color.parseColor("#00E676"), Color.argb(75, 0, 230, 118), "◎")
+            Triple(Color.parseColor("#FF5252"), Color.argb(70, 255, 82, 82), "T")
         )
 
         for (i in ballConfigs.indices) {
@@ -215,9 +318,7 @@ class FloatingEagleService : Service() {
             windowManager.addView(handle, params)
         }
 
-        // 10 Handle Kalibrasi Meja:
-        // 0..3 = 4 Sudut Meja (TL, TR, BL, BR)
-        // 4..9 = 6 Lubang Meja (1..6)
+        // 10 Handle Edit Meja: 0..3 = 4 Sudut Meja, 4..9 = 6 Lubang
         for (i in 0 until 10) {
             val isCorner = i < 4
             val ring = if (isCorner) Color.parseColor("#FF6F00") else Color.parseColor("#FFB300")
@@ -274,15 +375,10 @@ class FloatingEagleService : Service() {
                     windowManager.updateViewLayout(view, params)
 
                     val center = Vec2(nx + half, ny + half)
-                    when (ballIndex) {
-                        0 -> {
-                            val delta = center - currentConfig.cueBall
-                            currentConfig.cueBall = center
-                            currentConfig.aimHandle += delta
-                            syncBallHandlePositions()
-                        }
-                        1 -> currentConfig.targetBall = center
-                        2 -> currentConfig.aimHandle = center
+                    if (ballIndex == 0) {
+                        currentConfig.cueBall = center
+                    } else {
+                        currentConfig.targetBall = center
                     }
                     recalculateAndRender()
                     true
@@ -325,31 +421,31 @@ class FloatingEagleService : Service() {
                     val center = Vec2(nx + half, ny + half)
                     val rect = currentConfig.tableRect
                     when (editIndex) {
-                        0 -> { // Top-Left
+                        0 -> {
                             rect.left = center.x.coerceAtMost(rect.right - 150f)
                             rect.top = center.y.coerceAtMost(rect.bottom - 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        1 -> { // Top-Right
+                        1 -> {
                             rect.right = center.x.coerceAtLeast(rect.left + 150f)
                             rect.top = center.y.coerceAtMost(rect.bottom - 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        2 -> { // Bottom-Left
+                        2 -> {
                             rect.left = center.x.coerceAtMost(rect.right - 150f)
                             rect.bottom = center.y.coerceAtLeast(rect.top + 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        3 -> { // Bottom-Right
+                        3 -> {
                             rect.right = center.x.coerceAtLeast(rect.left + 150f)
                             rect.bottom = center.y.coerceAtLeast(rect.top + 150f)
                             autoAlignPocketsToRect()
                             syncEditHandlePositions()
                         }
-                        in 4..9 -> { // 6 Lubang Individual
+                        in 4..9 -> {
                             val pIdx = editIndex - 4
                             if (pIdx < currentConfig.pockets.size) {
                                 currentConfig.pockets[pIdx].pos = center
@@ -372,6 +468,9 @@ class FloatingEagleService : Service() {
         val rect = currentConfig.tableRect
         val pockets = currentConfig.pockets
         if (pockets.size < 6) return
+
+        val longDim = maxOf(rect.width(), rect.height())
+        currentConfig.ballRadius = (longDim / 38.5f).coerceIn(11f, 44f)
 
         if (currentConfig.isLandscape) {
             val midX = rect.centerX()
@@ -446,8 +545,9 @@ class FloatingEagleService : Service() {
                     fabParams.y = initY + (event.rawY - downY).toInt()
                     windowManager.updateViewLayout(eagleFabView, fabParams)
                     if (isPanelOpen) {
-                        panelParams.x = (fabParams.x + dpToPx(60)).coerceAtMost(getScreenDimensions().first - dpToPx(248))
-                        panelParams.y = fabParams.y.coerceAtMost(getScreenDimensions().second - dpToPx(320))
+                        val (sw, sh) = getScreenDimensions()
+                        panelParams.x = (fabParams.x + dpToPx(60)).coerceIn(8, (sw - dpToPx(260)).coerceAtLeast(8))
+                        panelParams.y = fabParams.y.coerceIn(8, (sh - dpToPx(360)).coerceAtLeast(8))
                         windowManager.updateViewLayout(panelView, panelParams)
                     }
                     true
@@ -488,44 +588,81 @@ class FloatingEagleService : Service() {
     }
 
     private fun bindPanelButtons() {
-        val btnVisibility = panelView.findViewById<Button>(R.id.btnToggleVisibility)
-        val btnLock = panelView.findViewById<Button>(R.id.btnToggleLock)
-        val btnOrientation = panelView.findViewById<Button>(R.id.btnToggleOrientation)
-        val btnBounce = panelView.findViewById<Button>(R.id.btnCycleBounce)
-        val btnSnap = panelView.findViewById<Button>(R.id.btnAutoSnapPocket)
-        val btnReset = panelView.findViewById<Button>(R.id.btnResetPositions)
-        val btnClose = panelView.findViewById<Button>(R.id.btnCloseService)
         val btnMin = panelView.findViewById<Button>(R.id.btnMinimizePanel)
-
-        btnOrientation.text = if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
-        btnSnap.text = "Bidik Lubang (1-6)"
+        val btnMode = panelView.findViewById<Button>(R.id.btnToggleEngineMode)
+        val btnAll = panelView.findViewById<Button>(R.id.btnGroupAll)
+        val btnSolid = panelView.findViewById<Button>(R.id.btnGroupSolid)
+        val btnStripe = panelView.findViewById<Button>(R.id.btnGroupStripe)
+        val btnEight = panelView.findViewById<Button>(R.id.btnGroupEight)
+        val btnCandidate = panelView.findViewById<Button>(R.id.btnCycleShotCandidate)
+        val btnBounce = panelView.findViewById<Button>(R.id.btnCycleBounce)
+        val btnLock = panelView.findViewById<Button>(R.id.btnToggleLock)
+        val btnAutoFit = panelView.findViewById<Button>(R.id.btnAutoFitTable)
+        val btnReset = panelView.findViewById<Button>(R.id.btnResetPositions)
+        val btnVisibility = panelView.findViewById<Button>(R.id.btnToggleVisibility)
+        val btnClose = panelView.findViewById<Button>(R.id.btnCloseService)
 
         btnMin.setOnClickListener { toggleControlPanel(forceClose = true) }
 
-        btnVisibility.setOnClickListener {
-            isOverlayVisible = !isOverlayVisible
-            btnVisibility.text = if (isOverlayVisible) "Meja: TAMPIL" else "Meja: SEMBUNYI"
-            updateLayerVisibility()
-        }
-
-        btnLock.setOnClickListener {
-            isTableLocked = !isTableLocked
-            tableView.isLocked = isTableLocked
-            btnLock.text = if (isTableLocked) {
-                "Mode: MEJA TERKUNCI (Aman Main)"
+        btnMode.setOnClickListener {
+            if (!isAutoVisionMode) {
+                if (hasProjectionPermission && visionDetector.isRunning) {
+                    isAutoVisionMode = true
+                    visionDetector.triggerImmediateScan()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Izin rekam layar belum aktif — gunakan Mode 1-Tap Manual (geser P & T)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             } else {
-                "Mode: EDIT MEJA (Buka Kunci)"
+                isAutoVisionMode = false
             }
-            prefs.saveConfig(currentConfig)
-            updateLayerVisibility()
-            tableView.invalidate()
+            selectedCandidateIndex = 0
+            updateModeButtonUi()
+            recalculateAndRender()
         }
 
-        btnOrientation.setOnClickListener {
-            isLandscape = !isLandscape
-            btnOrientation.text = if (isLandscape) "Orientasi: LANDSCAPE" else "Orientasi: PORTRAIT"
-            val (sw, sh) = getScreenDimensions()
-            currentConfig = prefs.loadConfig(isLandscape, sw, sh)
+        val groupButtons = listOf(
+            Pair(BallGroup.ALL, btnAll),
+            Pair(BallGroup.SOLID, btnSolid),
+            Pair(BallGroup.STRIPE, btnStripe),
+            Pair(BallGroup.EIGHT_BALL, btnEight)
+        )
+
+        fun refreshGroupButtons() {
+            for ((grp, btn) in groupButtons) {
+                if (grp == selectedGroup) {
+                    btn.setBackgroundResource(R.drawable.bg_btn_gold)
+                    btn.setTextColor(Color.parseColor("#0D1017"))
+                } else {
+                    btn.setBackgroundResource(R.drawable.bg_btn_outline)
+                    btn.setTextColor(Color.parseColor("#F4F6FA"))
+                }
+            }
+        }
+
+        for ((grp, btn) in groupButtons) {
+            btn.setOnClickListener {
+                selectedGroup = grp
+                currentConfig.selectedGroup = grp
+                selectedCandidateIndex = 0
+                refreshGroupButtons()
+                recalculateAndRender()
+            }
+        }
+        refreshGroupButtons()
+
+        btnCandidate.setOnClickListener {
+            val maxOptions = rankedSolutions.size.coerceIn(1, 5)
+            selectedCandidateIndex = (selectedCandidateIndex + 1) % maxOptions
+            val label = if (selectedCandidateIndex == 0) {
+                "Tembakan: #1 (Terbaik)"
+            } else {
+                "Tembakan: #${selectedCandidateIndex + 1} (Alternatif)"
+            }
+            btnCandidate.text = label
             recalculateAndRender()
         }
 
@@ -536,26 +673,75 @@ class FloatingEagleService : Service() {
                 else -> 1
             }
             btnBounce.text = "Pantulan Dinding: ${maxBounces}x"
+            selectedCandidateIndex = 0
             recalculateAndRender()
         }
 
-        btnSnap.setOnClickListener {
-            val pocketNum = (selectedPocketCycle % 6) + 1
-            btnSnap.text = "Bidik Lubang #$pocketNum"
-            currentConfig.aimHandle = BilliardPhysicsEngine.aimAtPocket(currentConfig, selectedPocketCycle)
-            selectedPocketCycle = (selectedPocketCycle + 1) % 6
+        btnLock.setOnClickListener {
+            isTableLocked = !isTableLocked
+            tableView.isLocked = isTableLocked
+            updateLockButtonUi()
             prefs.saveConfig(currentConfig)
+            updateLayerVisibility()
+            tableView.invalidate()
+        }
+
+        btnAutoFit.setOnClickListener {
+            autoAlignPocketsToRect()
+            syncEditHandlePositions()
+            prefs.saveConfig(currentConfig)
+            if (visionDetector.isRunning) {
+                visionDetector.triggerImmediateScan()
+            }
             recalculateAndRender()
+            Toast.makeText(this, "6 lubang & ukuran bola disesuaikan ke meja!", Toast.LENGTH_SHORT).show()
         }
 
         btnReset.setOnClickListener {
             val (sw, sh) = getScreenDimensions()
             currentConfig = prefs.resetOrientation(isLandscape, sw, sh)
+            currentConfig.selectedGroup = selectedGroup
+            selectedCandidateIndex = 0
             recalculateAndRender()
+        }
+
+        btnVisibility.setOnClickListener {
+            isOverlayVisible = !isOverlayVisible
+            btnVisibility.text = if (isOverlayVisible) "Sembunyikan Garis" else "Tampilkan Garis"
+            updateLayerVisibility()
         }
 
         btnClose.setOnClickListener {
             stopSelf()
+        }
+
+        updateModeButtonUi()
+        updateLockButtonUi()
+    }
+
+    private fun updateModeButtonUi() {
+        val btnMode = panelView.findViewById<Button>(R.id.btnToggleEngineMode) ?: return
+        if (isAutoVisionMode) {
+            btnMode.text = "Mode: AUTO-VISION (Scan)"
+            btnMode.setBackgroundResource(R.drawable.bg_btn_green)
+            btnMode.setTextColor(Color.parseColor("#0D1017"))
+        } else {
+            btnMode.text = "Mode: 1-TAP MANUAL"
+            btnMode.setBackgroundResource(R.drawable.bg_btn_gold)
+            btnMode.setTextColor(Color.parseColor("#0D1017"))
+        }
+    }
+
+    private fun updateLockButtonUi() {
+        val btnLock = panelView.findViewById<Button>(R.id.btnToggleLock) ?: return
+        if (isTableLocked) {
+            btnLock.text = "Meja: TERKUNCI (Tembus Sentuh)"
+            btnLock.setBackgroundResource(R.drawable.bg_btn_outline)
+            btnLock.setTextColor(Color.parseColor("#00E676"))
+        } else {
+            btnLock.text = "Meja: EDIT (Geser Lubang)"
+            btnLock.setBackgroundResource(R.drawable.bg_btn_gold)
+            btnLock.setTextColor(Color.parseColor("#0D1017"))
         }
     }
 
@@ -563,8 +749,8 @@ class FloatingEagleService : Service() {
         isPanelOpen = if (forceClose) false else !isPanelOpen
         if (isPanelOpen) {
             val (sw, sh) = getScreenDimensions()
-            panelParams.x = (fabParams.x + dpToPx(60)).coerceIn(8, (sw - dpToPx(248)).coerceAtLeast(8))
-            panelParams.y = fabParams.y.coerceIn(8, (sh - dpToPx(320)).coerceAtLeast(8))
+            panelParams.x = (fabParams.x + dpToPx(60)).coerceIn(8, (sw - dpToPx(260)).coerceAtLeast(8))
+            panelParams.y = fabParams.y.coerceIn(8, (sh - dpToPx(360)).coerceAtLeast(8))
             windowManager.updateViewLayout(panelView, panelParams)
             panelView.visibility = View.VISIBLE
         } else {
@@ -576,8 +762,11 @@ class FloatingEagleService : Service() {
         val canvasVis = if (isOverlayVisible) View.VISIBLE else View.GONE
         tableView.visibility = canvasVis
 
-        ballHandleViews.forEach { it.visibility = canvasVis }
+        // Handle P & T hanya tampil pada Mode 1-Tap Manual (di Auto-Vision layar bersih total!)
+        val manualBallVis = if (isOverlayVisible && !isAutoVisionMode) View.VISIBLE else View.GONE
+        ballHandleViews.forEach { it.visibility = manualBallVis }
 
+        // Handle 4 sudut & 6 lubang hanya tampil saat mode EDIT MEJA
         val editVis = if (isOverlayVisible && !isTableLocked) View.VISIBLE else View.GONE
         editHandleViews.forEach { it.visibility = editVis }
     }
@@ -587,24 +776,38 @@ class FloatingEagleService : Service() {
         syncEditHandlePositions()
         updateLayerVisibility()
 
+        val activeSolution: ShotSolution = if (isAutoVisionMode) {
+            rankedSolutions = BilliardPhysicsEngine.findBestShots(
+                config = currentConfig,
+                maxBounces = maxBounces,
+                preferredGroup = selectedGroup
+            )
+            val safeIdx = selectedCandidateIndex.coerceIn(0, (rankedSolutions.size - 1).coerceAtLeast(0))
+            rankedSolutions[safeIdx]
+        } else {
+            val manualSol = BilliardPhysicsEngine.solveManualTargetShot(currentConfig, maxBounces)
+            rankedSolutions = listOf(manualSol)
+            manualSol
+        }
+
         tableView.config = currentConfig
         tableView.isLocked = isTableLocked
-        tableView.solution = BilliardPhysicsEngine.solveShot(currentConfig, maxBounces)
+        tableView.isAutoVision = isAutoVisionMode
+        tableView.solution = activeSolution
         tableView.invalidate()
     }
 
     private fun syncBallHandlePositions() {
         val positions = listOf(
             currentConfig.cueBall,
-            currentConfig.targetBall,
-            currentConfig.aimHandle
+            currentConfig.targetBall
         )
         positions.forEachIndexed { idx, vec ->
             val p = ballHandleParams[idx]
             val half = p.width / 2
             p.x = (vec.x - half).toInt()
             p.y = (vec.y - half).toInt()
-            windowManager.updateViewLayout(ballHandleViews[idx], p)
+            runCatching { windowManager.updateViewLayout(ballHandleViews[idx], p) }
         }
     }
 
@@ -612,16 +815,10 @@ class FloatingEagleService : Service() {
         val rect = currentConfig.tableRect
         val points = mutableListOf(
             Vec2(rect.left, rect.top),
-            Vec2(rect.right, rect.bottom),
+            Vec2(rect.right, rect.top),
             Vec2(rect.left, rect.bottom),
-            Vec2(rect.right, rect.top)
+            Vec2(rect.right, rect.bottom)
         )
-        // Urutan exact sesuai index 0..3: TL, TR, BL, BR
-        points[0] = Vec2(rect.left, rect.top)
-        points[1] = Vec2(rect.right, rect.top)
-        points[2] = Vec2(rect.left, rect.bottom)
-        points[3] = Vec2(rect.right, rect.bottom)
-
         currentConfig.pockets.forEach { points.add(it.pos) }
 
         points.forEachIndexed { idx, vec ->
@@ -630,7 +827,7 @@ class FloatingEagleService : Service() {
                 val half = p.width / 2
                 p.x = (vec.x - half).toInt()
                 p.y = (vec.y - half).toInt()
-                windowManager.updateViewLayout(editHandleViews[idx], p)
+                runCatching { windowManager.updateViewLayout(editHandleViews[idx], p) }
             }
         }
     }
@@ -642,6 +839,7 @@ class FloatingEagleService : Service() {
     override fun onDestroy() {
         isRunning = false
         pulseAnimator?.cancel()
+        runCatching { visionDetector.stop() }
         runCatching { windowManager.removeView(tableView) }
         runCatching { windowManager.removeView(eagleFabView) }
         runCatching { windowManager.removeView(panelView) }

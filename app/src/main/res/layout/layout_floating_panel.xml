@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/panelRoot"
-    android:layout_width="240dp"
+    android:layout_width="252dp"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_panel_card"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="11dp">
 
+    <!-- Header HUD -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -24,7 +25,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:text="MATA ELANG HUD"
+            android:text="MATA ELANG 8BP"
             android:textColor="@color/eagle_gold"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -43,73 +44,22 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Mode Mesin: AUTO-VISION vs 1-TAP MANUAL -->
     <Button
-        android:id="@+id/btnToggleVisibility"
+        android:id="@+id/btnToggleEngineMode"
         android:layout_width="match_parent"
-        android:layout_height="36dp"
+        android:layout_height="35dp"
         android:layout_marginTop="8dp"
         android:background="@drawable/bg_btn_green"
         android:minHeight="0dp"
         android:padding="0dp"
-        android:text="Meja: TAMPIL"
+        android:text="Mode: AUTO-VISION (Scan)"
         android:textAllCaps="false"
         android:textColor="@color/bg_obsidian"
-        android:textSize="12sp"
+        android:textSize="11.5sp"
         android:textStyle="bold" />
 
-    <Button
-        android:id="@+id/btnToggleLock"
-        android:layout_width="match_parent"
-        android:layout_height="36dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_btn_gold"
-        android:minHeight="0dp"
-        android:padding="0dp"
-        android:text="Mode: EDIT MEJA (Buka Kunci)"
-        android:textAllCaps="false"
-        android:textColor="@color/bg_obsidian"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-
-    <Button
-        android:id="@+id/btnToggleOrientation"
-        android:layout_width="match_parent"
-        android:layout_height="34dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_btn_outline"
-        android:minHeight="0dp"
-        android:padding="0dp"
-        android:text="Orientasi: LANDSCAPE"
-        android:textAllCaps="false"
-        android:textColor="@color/text_primary"
-        android:textSize="11sp" />
-
-    <Button
-        android:id="@+id/btnCycleBounce"
-        android:layout_width="match_parent"
-        android:layout_height="34dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_btn_outline"
-        android:minHeight="0dp"
-        android:padding="0dp"
-        android:text="Pantulan Dinding: 2x"
-        android:textAllCaps="false"
-        android:textColor="@color/eagle_gold"
-        android:textSize="11sp" />
-
-    <Button
-        android:id="@+id/btnAutoSnapPocket"
-        android:layout_width="match_parent"
-        android:layout_height="34dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_btn_outline"
-        android:minHeight="0dp"
-        android:padding="0dp"
-        android:text="Kunci Bidikan ke Lubang"
-        android:textAllCaps="false"
-        android:textColor="@color/neon_green"
-        android:textSize="11sp" />
-
+    <!-- Pemilih Kelompok Bola: ALL | SOLID | STRIPE | 8-BALL -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -117,11 +67,136 @@
         android:orientation="horizontal">
 
         <Button
+            android:id="@+id/btnGroupAll"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_gold"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="ALL"
+            android:textColor="@color/bg_obsidian"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnGroupSolid"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_outline"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="SOLID"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnGroupStripe"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="3dp"
+            android:layout_weight="1.1"
+            android:background="@drawable/bg_btn_outline"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="STRIPE"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnGroupEight"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn_outline"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="8-BALL"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Ganti Kandidat Tembakan Terbaik (#1 -> #2 -> #3) -->
+    <Button
+        android:id="@+id/btnCycleShotCandidate"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_btn_outline"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:text="Tembakan: #1 (Terbaik)"
+        android:textAllCaps="false"
+        android:textColor="@color/neon_green"
+        android:textSize="11.5sp"
+        android:textStyle="bold" />
+
+    <!-- Batas Pantulan Dinding -->
+    <Button
+        android:id="@+id/btnCycleBounce"
+        android:layout_width="match_parent"
+        android:layout_height="33dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_btn_outline"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:text="Pantulan Dinding: 1x"
+        android:textAllCaps="false"
+        android:textColor="@color/eagle_gold"
+        android:textSize="11sp" />
+
+    <!-- Kunci Meja vs Edit Sudut & Lubang -->
+    <Button
+        android:id="@+id/btnToggleLock"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_btn_gold"
+        android:minHeight="0dp"
+        android:padding="0dp"
+        android:text="Meja: EDIT (Geser Lubang)"
+        android:textAllCaps="false"
+        android:textColor="@color/bg_obsidian"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <!-- Auto-Pas Meja & Reset -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnAutoFitTable"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1.3"
+            android:background="@drawable/bg_btn_outline"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="Auto-Pas Meja"
+            android:textAllCaps="false"
+            android:textColor="@color/eagle_gold"
+            android:textSize="11sp" />
+
+        <Button
             android:id="@+id/btnResetPositions"
             android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:layout_weight="1"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="0.9"
             android:background="@drawable/bg_btn_outline"
             android:minHeight="0dp"
             android:padding="0dp"
@@ -129,13 +204,35 @@
             android:textAllCaps="false"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Sembunyikan Garis & Keluar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnToggleVisibility"
+            android:layout_width="0dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1.3"
+            android:background="@drawable/bg_btn_outline"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:text="Sembunyikan Garis"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="10.5sp" />
 
         <Button
             android:id="@+id/btnCloseService"
             android:layout_width="0dp"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:layout_marginStart="4dp"
-            android:layout_weight="1"
+            android:layout_weight="0.9"
             android:background="@drawable/bg_btn_red"
             android:minHeight="0dp"
             android:padding="0dp"

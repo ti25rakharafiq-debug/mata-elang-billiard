@@ -31,6 +31,38 @@ enum class PocketHitStatus {
     JAW_RISK     // Terlalu mepet bibir lubang / rawan memantul keluar (Oranye)
 }
 
+enum class BallGroup {
+    ALL,
+    SOLID,
+    STRIPE,
+    EIGHT_BALL
+}
+
+enum class DetectedBallType {
+    CUE_WHITE,
+    SOLID,
+    STRIPE,
+    EIGHT_BLACK,
+    UNKNOWN
+}
+
+data class DetectedBall(
+    val id: Int,
+    val center: Vec2,
+    val radius: Float,
+    val type: DetectedBallType,
+    val confidence: Float
+)
+
+data class VisionFrameResult(
+    val detectedTableRect: RectF?,
+    val detectedPockets: List<PocketNode>,
+    val cueBall: Vec2?,
+    val balls: List<DetectedBall>,
+    val estimatedBallRadius: Float,
+    val timestampMs: Long
+)
+
 data class TrajectorySegment(
     val start: Vec2,
     val end: Vec2
@@ -43,7 +75,13 @@ data class ShotSolution(
     val cueDeflectEnd: Vec2?,
     val pocketStatus: PocketHitStatus,
     val targetPocketIndex: Int,
-    val entryPoint: Vec2?
+    val entryPoint: Vec2?,
+    val targetBallPos: Vec2? = null,
+    val targetBallType: DetectedBallType = DetectedBallType.UNKNOWN,
+    val isScratchRisk: Boolean = false,
+    val shotScore: Float = 0f,
+    val candidateIndex: Int = 0,
+    val shotTypeLabel: String = "Langsung"
 )
 
 data class TableConfig(
@@ -53,5 +91,7 @@ data class TableConfig(
     var cueBall: Vec2,
     var targetBall: Vec2,
     var aimHandle: Vec2,
-    var ballRadius: Float = 21f
+    var ballRadius: Float = 21f,
+    var allBalls: List<DetectedBall> = emptyList(),
+    var selectedGroup: BallGroup = BallGroup.ALL
 )

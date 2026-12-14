@@ -1,9 +1,11 @@
 package com.rakha.mataelang
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,10 +23,31 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvPermissionStatus: TextView
 
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            launchEagleOverlayService(result.resultCode, result.data)
+            Toast.makeText(
+                this,
+                "Mata Elang AUTO-VISION aktif! Buka 8 Ball Pool sekarang.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else {
+            // Tetap jalan aman dalam mode cadangan 1-Tap Manual tanpa crash
+            launchEagleOverlayService(Activity.RESULT_CANCELED, null)
+            Toast.makeText(
+                this,
+                "Rekam layar dilewati — aktif dalam Mode 1-Tap Manual!",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
-        launchEagleOverlayService()
+        requestScreenCaptureAndLaunch()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,7 +91,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                launchEagleOverlayService()
+                requestScreenCaptureAndLaunch()
             }
         }
 
@@ -94,10 +117,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchEagleOverlayService() {
-        val intent = Intent(this, FloatingEagleService::class.java)
+    private fun requestScreenCaptureAndLaunch() {
+        val projectionManager = getSystemService(MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (projectionManager != null) {
+            runCatching {
+                screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+            }.onFailure {
+                launchEagleOverlayService(Activity.RESULT_CANCELED, null)
+            }
+        } else {
+            launchEagleOverlayService(Activity.RESULT_CANCELED, null)
+        }
+    }
+
+    private fun launchEagleOverlayService(resultCode: Int, resultData: Intent?) {
+        val intent = Intent(this, FloatingEagleService::class.java).apply {
+            action = FloatingEagleService.ACTION_START_WITH_PROJECTION
+            putExtra(FloatingEagleService.EXTRA_RESULT_CODE, resultCode)
+            if (resultData != null) {
+                putExtra(FloatingEagleService.EXTRA_RESULT_DATA, resultData)
+            }
+        }
         ContextCompat.startForegroundService(this, intent)
-        Toast.makeText(this, "Ikon Mata Elang aktif di layar!", Toast.LENGTH_SHORT).show()
     }
 
     private fun openRedmiAutostartSettings() {
